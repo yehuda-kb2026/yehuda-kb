@@ -1,0 +1,54 @@
+name: Build Yehuda Keyboard APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: |
+          unzip -o HebrewVoiceKeyboard.zip -d /tmp/kb
+          rm -rf app settings.gradle.kts build.gradle.kts gradle.properties
+          cp -r /tmp/kb/HebrewVoiceKeyboard/* .
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Download sherpa-onnx AAR
+        run: |
+          mkdir -p app/libs
+          AAR_URL=$(curl -fsSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest \
+            | jq -r '.assets[] | select(.name | test("^sherpa-onnx-[0-9]+\\.[0-9]+\\.[0-9]+\\.aar$")) | .browser_download_url' \
+            | head -n 1)
+          if [ -z "$AAR_URL" ] || [ "$AAR_URL" = "null" ]; then
+            AAR_URL=$(curl -fsSL "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=10" \
+              | jq -r '.[].assets[] | select(.name | test("^sherpa-onnx-[0-9]+\\.[0-9]+\\.[0-9]+\\.aar$")) | .browser_download_url' \
+              | head -n 1)
+          fi
+          echo "Downloading $AAR_URL"
+          curl -fL "$AAR_URL" -o "app/libs/$(basename "$AAR_URL")"
+      - name: Download ivrit-ai Hebrew model
+        run: |
+          mkdir -p app/src/main/assets/model
+          BASE="https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he/resolve/main/sherpa-onnx"
+          curl -fL "$BASE/encoder.int8.onnx" -o app/src/main/assets/model/encoder.int8.onnx
+          curl -fL "$BASE/decoder.int8.onnx" -o app/src/main/assets/model/decoder.int8.onnx
+          curl -fL "$BASE/joiner.int8.onnx"  -o app/src/main/assets/model/joiner.int8.onnx
+          curl -fL "$BASE/tokens.txt"        -o app/src/main/assets/model/tokens.txt
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YehudaKeyboard-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
